@@ -475,3 +475,9 @@ button.pick { display: flex; align-items: center; gap: 6px; justify-content: fle
 button.pick b { font-family: var(--disp); }
 button.pick em { color: var(--mute); }
 button.pick.on { border-color: var(--accent); box-shadow: 0 0 12px #2fd3ff55; }
+
+/* Mic and camera toggles in the top bar */
+.avbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; height: 34px; padding: 0 10px; font: 700 12px/1 var(--disp); letter-spacing: .08em; color: var(--mute); background: #0b1526; border-color: #23406a; }
+.avbtn.on { color: #02140b; background: var(--green); border-color: var(--green); box-shadow: 0 0 12px #2fe08a66; }
+.avbtn.down { color: #ff9aa9; border-color: #ff4d6d77; border-style: dashed; }
+@media (max-height: 520px), (max-width: 760px) { .avbtn { padding: 0 7px; height: 30px; min-height: 30px; } .avbtn span { font-size: 10px; } }

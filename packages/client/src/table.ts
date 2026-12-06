@@ -155,22 +155,43 @@ function renderEmpty() {
 
 /* ------------------------------------------------------------------ voice and cameras */
 
+let voiceErr = '';
+let voiceBusy = false;
+
+async function joinVoice(manual: boolean) {
+  if (!TI || TI.you === null || voiceBusy) return;
+  const key = `table:${TI.roomId}`;
+  voiceBusy = true; renderMedia();
+  try { await voice.join(key, { mic: true, cam: true }); voiceErr = ''; }
+  catch (e: any) {
+    voiceErr = e?.message ?? 'Voice is unavailable';
+    if (manual || !voiceErr.includes('Permission')) toast(`Voice and cameras couldn't connect: ${voiceErr}. Tap MIC or CAM to try again.`);
+  }
+  voiceBusy = false; renderMedia();
+}
+
 async function syncVoice() {
   if (!TI || TI.you === null) { if (voice.key.startsWith('table:')) await voice.leave(); renderMedia(); return; }
   const key = `table:${TI.roomId}`;
   if (TI.status === 'playing' && voice.key !== key && voiceTried !== key) {
-    voiceTried = key;
-    try { await voice.join(key, { mic: true, cam: true }); } catch { /* voice is optional */ }
+    voiceTried = key; // one automatic try per table; the MIC and CAM buttons try again
+    await joinVoice(false);
   }
   renderMedia();
 }
 
 function renderMedia() {
-  const live = !!TI && TI.you !== null && !!voice.room;
+  const seated = !!TI && TI.you !== null && TI.status === 'playing';
+  const live = seated && !!voice.room && voice.key === `table:${TI!.roomId}`;
   const mic = $<HTMLButtonElement>('#micBtn'), cam = $<HTMLButtonElement>('#camBtn');
-  mic.hidden = cam.hidden = !live;
-  mic.classList.toggle('on', voice.micOn); mic.setAttribute('aria-pressed', String(voice.micOn));
-  cam.classList.toggle('on', voice.camOn); cam.setAttribute('aria-pressed', String(voice.camOn));
+  mic.hidden = cam.hidden = !seated;
+  const set = (b: HTMLButtonElement, on: boolean, what: string) => {
+    b.classList.toggle('on', live && on); b.classList.toggle('down', !live);
+    b.setAttribute('aria-pressed', String(live && on));
+    (b.querySelector('span') as HTMLElement).textContent = voiceBusy ? '…' : !live ? `${what} OFF` : on ? `${what} ON` : `${what} OFF`;
+    b.title = !live ? (voiceErr ? `Not connected (${voiceErr}). Tap to try again.` : 'Not connected. Tap to connect voice and cameras.') : `${what === 'MIC' ? 'Microphone' : 'Camera'} is ${on ? 'on' : 'off'}. Tap to turn it ${on ? 'off' : 'on'}.`;
+  };
+  set(mic, voice.micOn, 'MIC'); set(cam, voice.camOn, 'CAM');
   placeVideos();
 }
 
@@ -813,8 +834,14 @@ export function initTable() {
   $('#reportBtn').addEventListener('click', () => { const v = V(); if (!v) return; ui.report = !ui.report; if (ui.report) renderReport(v); else $('#report').hidden = true; });
   $('#chatBtn').addEventListener('click', () => document.body.classList.toggle('talk'));
   $('#talkClose').addEventListener('click', () => document.body.classList.remove('talk'));
-  $('#micBtn').addEventListener('click', () => void voice.setMic(!voice.micOn).then(renderMedia));
-  $('#camBtn').addEventListener('click', () => void voice.setCamera(!voice.camOn).then(renderMedia));
+  const avClick = async (cam: boolean) => {
+    if (!TI || !voice.room || voice.key !== `table:${TI.roomId}`) { await joinVoice(true); return; }
+    if (cam) { const want = !voice.camOn; await voice.setCamera(want); if (want && !voice.camOn) toast('Camera is off. If it should be on, allow camera access for this site in your browser.'); }
+    else await voice.setMic(!voice.micOn);
+    renderMedia();
+  };
+  $('#micBtn').addEventListener('click', () => void avClick(false));
+  $('#camBtn').addEventListener('click', () => void avClick(true));
   $('#rulesBtn').addEventListener('click', () => {
     const r = V()?.rules ?? TI?.settings;
     if (r) void ask('Rules at this table', `<ul>${rulesSummary(r, TI?.seats.length ?? 4).map(x => `<li>${esc(x)}</li>`).join('')}</ul><div class="row"><button class="pri" data-v="x">Close</button></div>`);
