@@ -183,8 +183,9 @@ function placeVideos() {
     const el = i === you() ? voice.localVideo : voice.videos.get(s.id) ?? null;
     const cur = box.querySelector('video');
     if (cur && cur !== el) cur.remove();
+    el?.classList.toggle('me', i === you());
     if (el && el.parentElement !== box) { box.appendChild(el); void el.play().catch(() => {}); }
-    box.classList.toggle('live', !!el);
+    box.classList.toggle('onair', !!el);
     const talk = !s.bot && voice.room ? voice.isTalking(s.id, i === you()) : false;
     box.parentElement?.classList.toggle('talking', talk);
   });
