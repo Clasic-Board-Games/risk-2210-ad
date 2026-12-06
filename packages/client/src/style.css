@@ -459,3 +459,17 @@ body.talk #side { display: flex; position: fixed; top: 0; right: 0; bottom: 0; w
 @keyframes ofShine { 0% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(220%) skewX(-20deg); } }
 @keyframes ofBanner { 0% { opacity: 0; transform: translate(-50%, -20px) scale(1.2); } 15% { opacity: 1; transform: translate(-50%, 0) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { #game *, #game *::before { animation-duration: .01s !important; animation-iteration-count: 1 !important; } }
+
+/* Setup: opening roll and Commander placement */
+.rollbox.still { animation: none; }
+.rollbox { position: relative; z-index: 2; width: min(420px, 92%); display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 18px; border: 1px solid var(--accent); background: linear-gradient(180deg, #0e1f36, #070e1c); box-shadow: 0 0 40px #2fd3ff44; animation: ofFlipIn .35s ease-out; }
+.rolls { display: flex; flex-direction: column; gap: 6px; }
+.rollrow { --c: #fff; display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--line); background: #08111f; }
+.rollrow i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); }
+.rollrow.win { border-color: var(--c); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 55%, transparent); }
+.rollrow .dd { width: 36px; height: 36px; font-size: 19px; }
+.dd.d6 { background: linear-gradient(160deg, #ffffff, #b9c6d8); color: #0b1322; }
+button.pick { display: flex; align-items: center; gap: 6px; justify-content: flex-start; text-align: left; min-height: 44px; font-size: 12px; font-weight: 500; }
+button.pick b { font-family: var(--disp); }
+button.pick em { color: var(--mute); }
+button.pick.on { border-color: var(--accent); box-shadow: 0 0 12px #2fd3ff55; }

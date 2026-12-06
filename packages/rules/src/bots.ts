@@ -1,5 +1,5 @@
 import {
-  G, IDS, NEEDS_TARGET, NEUTRAL, T, canAttack, cardTargetOk, cmdAt, owned, playable, reach, reactions, stations, targets, units,
+  G, IDS, NEEDS_TARGET, NEUTRAL, T, canAttack, openLand, setupNeed, cardTargetOk, cmdAt, owned, playable, reach, reactions, stations, targets, units,
   type Action, type GameState,
 } from './engine.js';
 import { CMDS, type BotLevel, type Cmd } from './types.js';
@@ -146,8 +146,53 @@ function reactMove(s: GameState, q: number, L: BotLevel, from: string, to: strin
 }
 
 /** The next move for a bot (or a player on autopilot) in this seat, or null if it is not theirs to make. */
+/* ------------------------------------------------------------------ setup: claiming, placing, Commanders */
+
+function claimMove(s: GameState, p: number, L: BotLevel): string {
+  const open = openLand(s);
+  if (L === 1) return open[Math.floor(coin(s, 11) * open.length)];
+  let best = open[0], bs = -1e9;
+  for (const i of open) {
+    const mem = G[T[i].group].members.filter(m => T[m].type === 'land' && !s.t[m].dev);
+    let mine = 0, foes = 0;
+    for (const m of mem) { const o = s.t[m].o; if (o === p) mine++; else if (o !== null) foes++; }
+    const adjMine = T[i].adj.filter(n => s.t[n].o === p).length;
+    // Small, valuable continents first (Commander bots and up), stay together, avoid crowded ones.
+    const value = L >= 3 ? (G[T[i].group].bonus / Math.max(1, mem.length)) * 6 : 0;
+    const sc = mine * 3 - foes * (L >= 3 ? 2.5 : 1.5) + adjMine * 1.5 + value + coin(s, i.length * 13 + i.charCodeAt(i.length - 1)) * 1.2;
+    if (sc > bs) { bs = sc; best = i; }
+  }
+  return best;
+}
+
+function setupModsPlan(s: GameState, p: number, L: BotLevel): { tid: string; n: number }[] {
+  const need = setupNeed(s), mine = owned(s, p);
+  if (L === 1) return Array.from({ length: need }, (_, k) => ({ tid: mine[Math.floor(coin(s, 17 + k) * mine.length)], n: 1 }));
+  // Strengthen the most threatened borders; stronger bots stack where they hold most of a continent.
+  const rank = mine.map(i => ({ i, sc: (border(s, p, i) ? 5 : 0) + threat(s, p, i) * 0.6 + (L >= 3 ? groupNeed(s, p, i) * 6 : 0) - units(s, i) * (L >= 3 ? 0.25 : 0.5) }))
+    .sort((a, b) => b.sc - a.sc);
+  if (L >= 3) return [{ tid: rank[0].i, n: need }];
+  return Array.from({ length: need }, (_, k) => ({ tid: rank[k % Math.min(rank.length, 2)].i, n: 1 }));
+}
+
+function setupCmdsMove(s: GameState, p: number): Action {
+  const mine = owned(s, p).sort((a, b) => units(s, b) - units(s, a));
+  const frontline = mine.filter(i => border(s, p, i));
+  const land = (frontline[0] ?? mine[0]);
+  const safe = mine.slice().sort((a, b) => threat(s, p, a) - threat(s, p, b) || units(s, b) - units(s, a));
+  const diplomat = safe[0] ?? land;
+  const station = safe.find(i => i !== diplomat) ?? diplomat;
+  return { t: 'setupCmds', land, diplomat, station };
+}
+
 export function botAction(s: GameState, level: BotLevel, seat: number): Action | null {
   const L = level, ph = s.phase;
+  if (ph.k === 'setup') {
+    if (ph.order[ph.at] !== seat) return null;
+    if (ph.step === 'claim') return { t: 'claim', tid: claimMove(s, seat, L) };
+    if (ph.step === 'mods') return { t: 'setupMods', items: setupModsPlan(s, seat, L) };
+    return setupCmdsMove(s, seat);
+  }
   if (ph.k === 'bid') return ph.bids[seat] === null ? { t: 'bid', n: botBid(s, seat, L) } : null;
   if (ph.k === 'pick') return ph.list[ph.pick]?.p === seat ? { t: 'pick', slot: botSlot(s, L) } : null;
   if (ph.k !== 'turns' || !s.turn) return null;

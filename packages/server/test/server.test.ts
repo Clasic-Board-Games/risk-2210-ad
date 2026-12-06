@@ -59,6 +59,12 @@ function autoplay(room: Room, onView?: (t: any) => void) {
     if (k === key) return;
     key = k;
     const me = v.you.seat;
+    if (v.phase.k === 'setup') {
+      const mine = Object.keys(v.t).filter(i => v.t[i].o === me);
+      if (v.phase.step === 'claim') return room.send('act', { t: 'claim', tid: Object.keys(v.t).find(i => v.t[i].o === null && !v.t[i].dev && /^[nsefau]/.test(i)) });
+      if (v.phase.step === 'mods') return room.send('act', { t: 'setupMods', items: [{ tid: mine[0], n: v.phase.need }] });
+      return room.send('act', { t: 'setupCmds', land: mine[0], diplomat: mine[0], station: mine[0] });
+    }
     if (v.phase.k === 'bid') return room.send('act', { t: 'bid', n: 0 });
     if (v.phase.k === 'pick') return room.send('act', { t: 'pick', slot: v.phase.slots.findIndex((x: any) => x === null) });
     if (v.you.react) return room.send('act', { t: 'react', uid: null });

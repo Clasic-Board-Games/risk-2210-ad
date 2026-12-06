@@ -6,6 +6,8 @@ export type LadderId = 'duel' | 'ffa';
 /** Everything the host can set for a table. */
 export interface Rules {
   mode: ModeId;
+  /** book: players take turns claiming territories and placing armies (the rulebook setup). quick: dealt at random (casual only). */
+  deal: 'book' | 'quick';
 }
 
 export interface TableSettings extends Rules { name: string; players: number; ranked: boolean }
@@ -38,13 +40,13 @@ export const LADDERS: Record<LadderId, { label: string; desc: string; players: n
 
 /** Ranked quick-match presets: always The Five Year War. */
 export const PRESETS: Record<LadderId, { label: string; desc: string; rules: Rules; players: number }> = {
-  duel: { label: LADDERS.duel.label, desc: LADDERS.duel.desc, rules: { mode: 'standard' }, players: 2 },
-  ffa: { label: LADDERS.ffa.label, desc: LADDERS.ffa.desc, rules: { mode: 'standard' }, players: 4 },
+  duel: { label: LADDERS.duel.label, desc: LADDERS.duel.desc, rules: { mode: 'standard', deal: 'book' }, players: 2 },
+  ffa: { label: LADDERS.ffa.label, desc: LADDERS.ffa.desc, rules: { mode: 'standard', deal: 'book' }, players: 4 },
 };
 
 export function sanitizeRules(input: any): Rules {
   const mode: ModeId = typeof input?.mode === 'string' && input.mode in MODES ? input.mode : 'standard';
-  return { mode };
+  return { mode, deal: input?.deal === 'quick' ? 'quick' : 'book' };
 }
 
 export function sanitizeTable(input: any): TableSettings {
@@ -57,7 +59,7 @@ export function sanitizeTable(input: any): TableSettings {
 
 /** Only The Five Year War is ranked: two players on the Duel ladder, three to five on Free-for-all. */
 export function ladderFor(r: Rules, players: number): LadderId | null {
-  if (!MODES[r.mode].rankable) return null;
+  if (!MODES[r.mode].rankable || r.deal === 'quick') return null;
   return players === 2 ? 'duel' : 'ffa';
 }
 
@@ -67,6 +69,9 @@ export function yearsFor(r: Rules) { return MODES[r.mode].years; }
 export function rulesSummary(r: Rules, players = 4): string[] {
   const m = MODES[r.mode];
   const out = [`${m.label}: ${m.blurb}`];
+  out.push(r.deal === 'quick'
+    ? 'Quick deal: territories, armies, Commanders and stations are dealt out at random.'
+    : 'Setup as in the rulebook: roll for first, take turns claiming land territories, place 3 MODs at a time, then set down your Land and Diplomat Commanders and a Space Station.');
   out.push('Each year, everyone secretly bids energy. The highest bid picks their place in the turn order first.');
   out.push('On your turn: collect MODs and energy, deploy, hire Commanders and build Space Stations, buy and play Command cards, invade, then make one free move.');
   out.push('Battles: attacker rolls up to 3 dice, defender up to 2, ties go to the defender. Commanders roll a d8 in their terrain; a Space Station makes every defender roll a d8.');

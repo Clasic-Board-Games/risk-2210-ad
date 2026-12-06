@@ -12,7 +12,7 @@ use it as a reference and run the game end to end before the real launcher is re
 | Who calculates ratings | **The launcher**, from the finishing order the game sends. |
 | How results reach the launcher | **The game server sends them, signed.** It retries until the launcher confirms, and a match id stops a result from counting twice. |
 | Rating system | **OpenSkill** (Plackett-Luce model), shown as `1200 + 40 × (mu − 3σ)`, so new players start at 1200. |
-| How ranks are split | **Per game and ladder.** Orbitfall has two ladders: `duel` (two players, official neutral-army rules) and `ffa` (free-for-all, three to five players). Only The Five Year War (mode `standard`) is ranked. **Plus one family-wide `overall` rank** across all games. |
+| How ranks are split | **Per game and ladder.** Orbitfall has two ladders: `duel` (two players, official neutral-army rules) and `ffa` (free-for-all, three to five players). Only The Five Year War (mode `standard`) with the rulebook setup (`deal: "book"`) is ranked; `deal: "quick"` tables are casual. **Plus one family-wide `overall` rank** across all games. |
 | Profile settings | Mic, camera and volume settings are **shared across all games**. Orbitfall settings (layout, saved table rules) are saved in the launcher **under the game's id**. The chosen microphone is remembered per device in the browser. |
 
 ## 1. Player tokens (launcher → game)
@@ -94,7 +94,7 @@ X-Game-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")
   "ranked": true,
   "ladder": "ffa",
   "tableName": "Saturday night",
-  "rules": { "mode": "standard" },
+  "rules": { "mode": "standard", "deal": "book" },
   "startedAt": "2026-12-05T20:01:12.000Z",
   "endedAt": "2026-12-05T20:48:40.000Z",
   "endReason": "Five years are over. Ana wins with 41 points.",

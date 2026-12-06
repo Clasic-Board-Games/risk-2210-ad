@@ -211,10 +211,10 @@ export class TableRoom extends Room {
     const ladder = this.settings.ranked ? ladderFor(this.settings, this.seats.length) : null;
     this.matchId = randomUUID();
     this.game = createGame({
-      rules: { mode: this.settings.mode }, ladder,
+      rules: { mode: this.settings.mode, deal: ladder ? 'book' : this.settings.deal }, ladder,
       players: this.seats.map(s => ({ id: s.id, name: s.name, bot: s.bot, level: s.bot ? s.level : 2 })),
     });
-    this.shownN = this.game.seq;
+    this.shownN = 0; // the opening dice roll plays on everyone's screen before the first bot claims
     this.status = 'playing';
     seatRegistry.set(this.roomId, this.seats.filter(s => !s.bot).map(s => s.id));
     this.system(`The war begins. ${rulesSummary(this.settings, this.seats.length)[0]}`);
@@ -279,7 +279,7 @@ export class TableRoom extends Room {
     const g = this.game;
     if (g && this.status === 'playing') {
       // Battles and cards always play out in full on everyone's screen before the next bot move.
-      const fresh = g.events.filter(e => e.n > this.shownN && (e.k === 'battle' || e.k === 'card' || e.k === 'bids'));
+      const fresh = g.events.filter(e => e.n > this.shownN && (e.k === 'battle' || e.k === 'card' || e.k === 'bids' || e.k === 'roll'));
       if (g.events.length) this.shownN = Math.max(this.shownN, g.events[g.events.length - 1].n);
       const show = fresh.length && config.botDelayMs > 0 ? SHOW_MS : 0;
       if (g.phase.k === 'over') this.turnTimer = this.clock.setTimeout(() => this.finish(), show);
@@ -287,7 +287,7 @@ export class TableRoom extends Room {
         const i = this.autoSeat();
         // Bots and autopilot seats move on their own. People take as long as they like (no turn timers).
         if (i >= 0) {
-          const seat = this.seats[i], quick = g.phase.k === 'bid' || g.phase.k === 'pick';
+          const seat = this.seats[i], quick = g.phase.k === 'bid' || g.phase.k === 'pick' || g.phase.k === 'setup';
           const wait = quick ? config.botDelayMs / 2 : seat.bot ? config.botDelayMs * (1 + Math.random() * 0.5) : config.botDelayMs / 2;
           this.turnTimer = this.clock.setTimeout(() => this.botMove(), Math.max(show, wait));
         }

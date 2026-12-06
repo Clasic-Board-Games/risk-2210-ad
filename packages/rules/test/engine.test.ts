@@ -4,8 +4,21 @@ import {
   type BotLevel, type GameState, type ModeId,
 } from '../src/index.js';
 
+function fresh(n: number, mode: ModeId = 'standard', seed = 7, levels: BotLevel[] = [4, 3, 2, 1, 4], deal: 'book' | 'quick' = 'book') {
+  return createGame({ rules: { mode, deal }, ladder: null, seed, now: 0, players: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}`, bot: true, level: levels[i % levels.length] })) });
+}
+/** Bots play the rulebook setup (claiming, placing, Commanders) so the game is at Year 1 bidding. */
+function finishSetup(s: GameState) {
+  for (let k = 0; k < 500 && s.phase.k === 'setup'; k++) {
+    const p = s.players.findIndex((_, i) => canAct(s, i));
+    const r = apply(s, p, botAction(s, s.players[p].level, p)!);
+    if (!r.ok) throw new Error(r.error);
+  }
+  expect(s.phase.k).toBe('bid');
+  return s;
+}
 function game(n: number, mode: ModeId = 'standard', seed = 7, levels: BotLevel[] = [4, 3, 2, 1, 4]) {
-  return createGame({ rules: { mode }, ladder: null, seed, now: 0, players: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}`, bot: true, level: levels[i % levels.length] })) });
+  return finishSetup(fresh(n, mode, seed, levels));
 }
 
 /** Run bots until the game ends; checks the board stays consistent after every move. */
@@ -69,6 +82,58 @@ describe('setup', () => {
       if (n === 2) expect(IDS.filter(i => s.t[i].o === NEUTRAL).length).toBe(28);
     }
   });
+  it('follows the rulebook: roll for first, claim one land at a time, then 3 MODs at a time, then Commanders', () => {
+    const s = fresh(4, 'standard', 11);
+    expect(s.phase.k).toBe('setup');
+    const roll = s.events.find(e => e.k === 'roll') as any;
+    expect(roll).toBeTruthy();
+    const last = (p: number) => roll.list[p].v[roll.list[p].v.length - 1];
+    const ph = s.phase as any;
+    expect(ph.order[0]).toBe(roll.first);
+    expect(ph.order).toEqual([0, 1, 2, 3].map(i => (roll.first + i) % 4));
+    for (let p = 0; p < 4; p++) if (p !== roll.first && roll.list[p].v.length === roll.list[roll.first].v.length) expect(last(p)).toBeLessThan(last(roll.first));
+    // Nothing is placed yet except devastation, and nobody has Commanders.
+    expect(IDS.filter(i => s.t[i].o !== null)).toHaveLength(0);
+    const first = roll.first, second = ph.order[1];
+    expect(apply(s, second, { t: 'claim', tid: IDS.find(i => T[i].type === 'land' && !s.t[i].dev)! }).ok).toBe(false); // not your turn
+    expect(apply(s, first, { t: 'claim', tid: 'w1' }).ok).toBe(false); // water can't be claimed
+    expect(apply(s, first, { t: 'claim', tid: IDS.find(i => s.t[i].dev)! }).ok).toBe(false); // devastated
+    const pick = IDS.find(i => T[i].type === 'land' && !s.t[i].dev)!;
+    expect(apply(s, first, { t: 'claim', tid: pick }).ok).toBe(true);
+    expect(apply(s, second, { t: 'claim', tid: pick }).ok).toBe(false); // taken
+    // Bots finish claiming; every open land ends up owned before any extra MODs.
+    while ((s.phase as any).step === 'claim') { const p = s.players.findIndex((_, i) => canAct(s, i)); apply(s, p, botAction(s, 2, p)!); }
+    expect(IDS.filter(i => T[i].type === 'land' && !s.t[i].dev && s.t[i].o === null)).toHaveLength(0);
+    expect(IDS.filter(i => T[i].type !== 'land' && s.t[i].o !== null)).toHaveLength(0);
+    // 3 at a time: 2 or 4 is refused.
+    const p = s.players.findIndex((_, i) => canAct(s, i)), mine = IDS.find(i => s.t[i].o === p)!;
+    expect(apply(s, p, { t: 'setupMods', items: [{ tid: mine, n: 2 }] }).ok).toBe(false);
+    expect(apply(s, p, { t: 'setupMods', items: [{ tid: mine, n: 1 }, { tid: mine, n: 2 }] }).ok).toBe(true);
+    finishSetup(s);
+    for (let q = 0; q < 4; q++) {
+      const own = IDS.filter(i => s.t[i].o === q);
+      expect(own.reduce((k, i) => k + s.t[i].m, 0)).toBe(30);
+      expect(own.filter(i => s.t[i].c.includes('land'))).toHaveLength(1);
+      expect(own.filter(i => s.t[i].c.includes('diplomat'))).toHaveLength(1);
+      expect(own.filter(i => s.t[i].st)).toHaveLength(1);
+    }
+    expect(s.events.some(e => e.k === 'year')).toBe(true);
+  });
+
+  it('starting armies: 35 / 30 / 25 for 3 / 4 / 5 players, 30 each plus neutrals for 2', () => {
+    for (const [n, want] of [[2, 30], [3, 35], [5, 25]] as const) {
+      const s = game(n, 'standard', 5);
+      for (let q = 0; q < n; q++) expect(IDS.filter(i => s.t[i].o === q).reduce((k, i) => k + s.t[i].m, 0)).toBe(want);
+    }
+  });
+
+  it('quick deal is casual only and starts straight at the bids', () => {
+    const s = fresh(3, 'standard', 4, [2, 2, 2], 'quick');
+    expect(s.phase.k).toBe('bid');
+    expect(ladderFor({ mode: 'standard', deal: 'quick' }, 3)).toBeNull();
+    expect(ladderFor({ mode: 'standard', deal: 'book' }, 3)).toBe('ffa');
+  });
+
   it('income is territories / 3 (at least 3) plus bonuses', () => {
     const s = game(4);
     const inc = income(s, 0);
@@ -78,7 +143,7 @@ describe('setup', () => {
 
 describe('turn flow', () => {
   it('bids are secret until everyone has bid, then the highest bidder picks first', () => {
-    const s = createGame({ rules: { mode: 'standard' }, ladder: 'ffa', seed: 3, now: 0, players: [{ id: 'a', name: 'A', bot: false }, { id: 'b', name: 'B', bot: false }, { id: 'c', name: 'C', bot: false }] });
+    const s = createGame({ rules: { mode: 'standard', deal: 'quick' }, ladder: 'ffa', seed: 3, now: 0, players: [{ id: 'a', name: 'A', bot: false }, { id: 'b', name: 'B', bot: false }, { id: 'c', name: 'C', bot: false }] });
     expect(canAct(s, 0) && canAct(s, 1) && canAct(s, 2)).toBe(true);
     expect(apply(s, 0, { t: 'bid', n: 9 }).ok).toBe(false); // more than you have
     expect(apply(s, 0, { t: 'bid', n: 3 }).ok).toBe(true);
@@ -165,7 +230,7 @@ describe('full games between bots', () => {
   it('Warlords beat Recruits most of the time', () => {
     let wins = 0;
     for (let seed = 1; seed <= 8; seed++) {
-      const s = createGame({ rules: { mode: 'standard' }, ladder: null, seed, now: 0, players: [{ id: 'w', name: 'W', bot: true, level: 4 }, { id: 'r', name: 'R', bot: true, level: 1 }, { id: 'r2', name: 'R2', bot: true, level: 1 }] });
+      const s = createGame({ rules: { mode: 'standard', deal: 'book' }, ladder: null, seed, now: 0, players: [{ id: 'w', name: 'W', bot: true, level: 4 }, { id: 'r', name: 'R', bot: true, level: 1 }, { id: 'r2', name: 'R2', bot: true, level: 1 }] });
       playOut(s);
       if (s.final![0].seat === 0) wins++;
     }
@@ -175,11 +240,11 @@ describe('full games between bots', () => {
 
 describe('tables', () => {
   it('only The Five Year War is ranked, on the Duel or Free-for-all ladder', () => {
-    expect(ladderFor({ mode: 'standard' }, 2)).toBe('duel');
-    expect(ladderFor({ mode: 'standard' }, 4)).toBe('ffa');
-    expect(ladderFor({ mode: 'quick' }, 4)).toBeNull();
-    expect(ladderFor({ mode: 'endless' }, 2)).toBeNull();
-    expect(sanitizeTable({ players: 9, mode: 'nope', name: '  x ' })).toEqual({ mode: 'standard', name: 'x', players: 4, ranked: true });
-    expect(rulesSummary({ mode: 'standard' }, 2).join(' ')).toContain('neutral');
+    expect(ladderFor({ mode: 'standard', deal: 'book' }, 2)).toBe('duel');
+    expect(ladderFor({ mode: 'standard', deal: 'book' }, 4)).toBe('ffa');
+    expect(ladderFor({ mode: 'quick', deal: 'book' }, 4)).toBeNull();
+    expect(ladderFor({ mode: 'endless', deal: 'book' }, 2)).toBeNull();
+    expect(sanitizeTable({ players: 9, mode: 'nope', name: '  x ' })).toEqual({ mode: 'standard', deal: 'book', name: 'x', players: 4, ranked: true });
+    expect(rulesSummary({ mode: 'standard', deal: 'book' }, 2).join(' ')).toContain('neutral');
   });
 });
