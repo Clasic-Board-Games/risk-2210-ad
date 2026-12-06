@@ -144,9 +144,11 @@ button.report { display: inline-flex; align-items: center; gap: 6px; min-height:
 .seat.out { opacity: .45; filter: grayscale(.8); }
 .seat.talking .cam { animation: ofTalk 1s ease-in-out infinite; }
 .cam { position: relative; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--c) 30%, #0b1628), #050a14); border-bottom: 3px solid var(--c); }
-.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam video.me { transform: scaleX(-1); }
+.camname, .ord { z-index: 1; }
 .cam .sil { position: absolute; left: 50%; bottom: 0; width: 70%; transform: translateX(-50%); fill: color-mix(in srgb, var(--c) 45%, #0b1628); opacity: .8; }
-.cam.live .sil { display: none; }
+.cam.onair .sil { display: none; }
 .camname { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 3px; display: flex; align-items: center; gap: 5px; font-size: 12px; background: linear-gradient(transparent, rgba(0, 0, 0, .8)); }
 .camname i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; box-shadow: 0 0 6px var(--c); }
 .camname b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
