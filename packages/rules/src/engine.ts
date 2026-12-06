@@ -66,7 +66,18 @@ export type Pending =
   | { k: 'react'; q: number; atk: Attack; opts: number[] }
   | { k: 'move'; from: string; to: string; min: number; max: number; d8: number };
 
+export type SetupStep = 'claim' | 'mods' | 'cmds';
+export interface SetupPhase {
+  k: 'setup'; step: SetupStep;
+  /** Placement order: the high roller first, then clockwise (seat order). */
+  order: number[];
+  /** Index into order of whoever places now. */
+  at: number;
+  /** MODs each seat still has to place. */
+  left: number[];
+}
 export type Phase =
+  | SetupPhase
   | { k: 'bid'; bids: (number | null)[] }
   | { k: 'pick'; list: { p: number; b: number }[]; slots: (number | null)[]; pick: number }
   | { k: 'turns' }
@@ -78,7 +89,8 @@ export type GameEvent =
   | { n: number; k: 'battle'; p: number; q: number | null; from: string; to: string; a: Die[]; d: Die[]; aLoss: number; dLoss: number; captured: boolean; empty: boolean }
   | { n: number; k: 'card'; p: number; name: string; deck: Cmd; ck: string; tid: string | null; msg: string; react: boolean }
   | { n: number; k: 'bids'; list: { p: number; b: number }[] }
-  | { n: number; k: 'year'; year: number };
+  | { n: number; k: 'year'; year: number }
+  | { n: number; k: 'roll'; list: { p: number; v: number[] }[]; first: number };
 
 export interface LogLine { n: number; seat: number; text: string }
 
@@ -108,7 +120,10 @@ export type Action =
   | { t: 'react'; uid: number | null }
   | { t: 'move'; n: number }
   | { t: 'fortify'; from: string; to: string; n: number }
-  | { t: 'end' };
+  | { t: 'end' }
+  | { t: 'claim'; tid: string }
+  | { t: 'setupMods'; items: { tid: string; n: number }[] }
+  | { t: 'setupCmds'; land: string; diplomat: string; station: string };
 
 export type ApplyResult = { ok: true } | { ok: false; error: string };
 
@@ -191,20 +206,98 @@ export function createGame(o: NewGameOpts): GameState {
     open = open.slice(16);
   }
   const start = ({ 2: 30, 3: 35, 4: 30, 5: 25 } as Record<number, number>)[n] ?? 25;
-  const left = s.players.map(() => start);
-  open.forEach((tid, k) => { const p = k % n; s.t[tid].o = p; s.t[tid].m = 1; left[p]--; });
-  s.players.forEach((_, p) => {
-    const mine = owned(s, p);
-    while (left[p] > 0) { const t = mine[rnd(s, mine.length)], q = Math.min(3, left[p]); s.t[t].m += q; left[p] -= q; }
-    mine.sort((a, b) => s.t[b].m - s.t[a].m);
-    s.t[mine[0]].c.push('land');
-    s.t[mine[1 % mine.length]].c.push('diplomat');
-    const lands = mine.filter(i => T[i].type === 'land');
-    s.t[lands[2 % lands.length]].st = true;
-  });
-  log(s, 'Four territories lie devastated. Year 1 begins: place your bids.');
-  event(s, { k: 'year', year: 1 });
+  if (o.rules.deal === 'quick') {
+    // Casual quick deal: territories, armies, Commanders and stations dealt out at random.
+    const left = s.players.map(() => start);
+    open.forEach((tid, k) => { const p = k % n; s.t[tid].o = p; s.t[tid].m = 1; left[p]--; });
+    s.players.forEach((_, p) => {
+      const mine = owned(s, p);
+      while (left[p] > 0) { const t = mine[rnd(s, mine.length)], q = Math.min(3, left[p]); s.t[t].m += q; left[p] -= q; }
+      mine.sort((a, b) => s.t[b].m - s.t[a].m);
+      s.t[mine[0]].c.push('land');
+      s.t[mine[1 % mine.length]].c.push('diplomat');
+      const lands = mine.filter(i => T[i].type === 'land');
+      s.t[lands[2 % lands.length]].st = true;
+    });
+    log(s, 'Four territories lie devastated. The armies are dealt out at random.');
+    startYear(s);
+    return s;
+  }
+  // Rulebook setup: everyone rolls a d6 (ties among the highest roll again); the high roller places first, then clockwise.
+  const rolls: number[][] = s.players.map(() => []);
+  let cands = s.players.map((_, i) => i);
+  for (;;) {
+    for (const p of cands) rolls[p].push(die(s, 6));
+    const max = Math.max(...cands.map(p => rolls[p][rolls[p].length - 1]));
+    cands = cands.filter(p => rolls[p][rolls[p].length - 1] === max);
+    if (cands.length === 1) break;
+  }
+  const first = cands[0];
+  s.phase = { k: 'setup', step: 'claim', order: s.players.map((_, i) => (first + i) % n), at: 0, left: s.players.map(() => start) };
+  event(s, { k: 'roll', list: rolls.map((v, p) => ({ p, v })), first });
+  log(s, `Four territories lie devastated. ${s.players[first].name} rolls highest and claims first.`);
   return s;
+}
+
+function startYear(s: GameState) {
+  s.phase = { k: 'bid', bids: s.players.map(pl => (pl.out ? 0 : null)) };
+  log(s, `Year ${s.year} begins: place your bids.`);
+  event(s, { k: 'year', year: s.year });
+}
+
+/** Empty land territories that can still be claimed during setup. */
+export const openLand = (s: GameState) => IDS.filter(i => T[i].type === 'land' && s.t[i].o === null && !s.t[i].dev);
+/** Whose setup placement it is, or null outside setup. */
+export const setupSeat = (s: GameState) => (s.phase.k === 'setup' ? s.phase.order[s.phase.at] : null);
+/** How many MODs the seat must place in this setup step (1 while claiming, up to 3 after). */
+export const setupNeed = (s: GameState) => { const ph = s.phase; if (ph.k !== 'setup') return 0; const p = ph.order[ph.at]; return ph.step === 'claim' ? 1 : ph.step === 'mods' ? Math.min(3, ph.left[p]) : 0; };
+
+function advanceSetup(s: GameState, ph: SetupPhase) {
+  const n = ph.order.length;
+  if (ph.step === 'claim') {
+    if (openLand(s).length) { ph.at = (ph.at + 1) % n; return; }
+    ph.step = 'mods';
+    log(s, 'Every land territory is claimed. Now place the rest of your armies, 3 at a time.');
+    for (let k = 1; k <= n; k++) { const i = (ph.at + k) % n; if (ph.left[ph.order[i]] > 0) { ph.at = i; return; } }
+  } else if (ph.step === 'mods') {
+    for (let k = 1; k <= n; k++) { const i = (ph.at + k) % n; if (ph.left[ph.order[i]] > 0) { ph.at = i; return; } }
+  } else if (ph.at + 1 < n) { ph.at++; return; } else { startYear(s); return; }
+  ph.step = 'cmds'; ph.at = 0;
+  log(s, 'All armies are on the board. Each commander now sets down a Land Commander, a Diplomat and a Space Station.');
+}
+
+function applySetup(s: GameState, ph: SetupPhase, seat: number, a: Action): ApplyResult {
+  const pl = s.players[seat];
+  if (ph.step === 'claim') {
+    if (a.t !== 'claim') return { ok: false, error: 'Claim an empty land territory' };
+    const x = s.t[a.tid];
+    if (!x || T[a.tid].type !== 'land') return { ok: false, error: 'Only land territories can be claimed at the start' };
+    if (x.dev) return { ok: false, error: 'That territory is devastated' };
+    if (x.o !== null) return { ok: false, error: 'That territory is taken' };
+    x.o = seat; x.m = 1; ph.left[seat]--;
+    log(s, `${pl.name} claims ${T[a.tid].name}.`, seat);
+  } else if (ph.step === 'mods') {
+    if (a.t !== 'setupMods' || !Array.isArray(a.items)) return { ok: false, error: 'Place your MODs' };
+    const need = Math.min(3, ph.left[seat]);
+    let sum = 0;
+    for (const it of a.items) {
+      const k = Math.floor(Number(it?.n));
+      if (!(k >= 1) || !s.t[it.tid] || s.t[it.tid].o !== seat) return { ok: false, error: 'Place MODs on your own territories' };
+      sum += k;
+    }
+    if (sum !== need) return { ok: false, error: `Place exactly ${need} MOD${need === 1 ? '' : 's'}` };
+    for (const it of a.items) s.t[it.tid].m += Math.floor(Number(it.n));
+    ph.left[seat] -= need;
+    log(s, `${pl.name} places ${need} MOD${need === 1 ? '' : 's'}.`, seat);
+  } else {
+    if (a.t !== 'setupCmds') return { ok: false, error: 'Set down your Commanders and Space Station' };
+    for (const tid of [a.land, a.diplomat, a.station]) if (!s.t[tid] || s.t[tid].o !== seat) return { ok: false, error: 'Use your own territories' };
+    if (T[a.station].type !== 'land') return { ok: false, error: 'Space Stations go on land' };
+    s.t[a.land].c.push('land'); s.t[a.diplomat].c.push('diplomat'); s.t[a.station].st = true;
+    log(s, `${pl.name} sets down a Land Commander in ${T[a.land].name}, a Diplomat in ${T[a.diplomat].name} and a Space Station in ${T[a.station].name}.`, seat);
+  }
+  advanceSetup(s, ph);
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ scoring */
@@ -569,6 +662,7 @@ function react(s: GameState, q: number, uid: number, atk: Attack) {
 export function canAct(s: GameState, seat: number): boolean {
   const ph = s.phase, pl = s.players[seat];
   if (!pl || pl.out) return false;
+  if (ph.k === 'setup') return ph.order[ph.at] === seat;
   if (ph.k === 'bid') return ph.bids[seat] === null;
   if (ph.k === 'pick') return ph.list[ph.pick]?.p === seat;
   if (ph.k !== 'turns' || !s.turn) return false;
@@ -598,6 +692,7 @@ function applyInner(s: GameState, seat: number, a: Action, now: number): ApplyRe
   if (!a || typeof a !== 'object') return { ok: false, error: 'Bad move' };
   if (!canAct(s, seat)) return { ok: false, error: 'It is not your turn' };
   const ph = s.phase, pl = s.players[seat];
+  if (ph.k === 'setup') return applySetup(s, ph, seat, a);
   if (ph.k === 'bid') {
     if (a.t !== 'bid') return { ok: false, error: 'Place your bid first' };
     const n = Math.floor(Number(a.n));

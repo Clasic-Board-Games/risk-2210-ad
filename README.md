@@ -18,6 +18,12 @@ play straight away.
 | **Quick War** | Three years. Same rules, a shorter evening. Casual. |
 | **Endless War** | Fight until one commander is left (stops after 12 years). Casual. |
 
+Every war starts the way the rulebook does: four land territories are devastated, everyone rolls a d6 and the high
+roller goes first, then players take turns claiming one empty land territory at a time until Earth is full, place the
+rest of their starting armies 3 MODs at a time (35, 30 or 25 each for 3, 4 or 5 players), and finally set down a Land
+Commander, a Diplomat and a Space Station. Casual tables can pick **Quick deal** instead, which deals all of that out at
+random; quick-deal wars are never ranked.
+
 Two players use the official two-player rules (neutral armies hold part of the board and only defend) and play on the
 **Duel** ladder. Three to five players play on the **Free-for-all** ladder. There is no turn timer, and every battle
 plays out in full with dice and units fighting by role (ground charge, naval torpedoes, orbital beams, nuclear

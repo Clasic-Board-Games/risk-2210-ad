@@ -1,4 +1,4 @@
-import { CARD_TEXT, IDS, cardCost, cardTargetOk, income, playable, reactions, score, type FinalSeat, type GameEvent, type GameState, type LogLine, type Terr } from './engine.js';
+import { CARD_TEXT, IDS, openLand, setupNeed, cardCost, cardTargetOk, income, playable, reactions, score, type FinalSeat, type GameEvent, type GameState, type LogLine, type Terr } from './engine.js';
 import type { LadderId, Rules } from './modes.js';
 import { CMDS, type BotLevel, type Card, type Cmd } from './types.js';
 
@@ -10,6 +10,7 @@ export interface SeatView {
 }
 
 export type PhaseView =
+  | { k: 'setup'; step: 'claim' | 'mods' | 'cmds'; order: number[]; at: number; p: number; left: number[]; need: number; open: number }
   | { k: 'bid' }
   | { k: 'pick'; list: { p: number; b: number }[]; slots: (number | null)[]; pick: number }
   | { k: 'turns' }
@@ -51,7 +52,7 @@ export function viewFor(s: GameState, seat: number | null): GameView {
       terr: inc.terr, score: score(s, i).total, mods: inc.mods, bid: ph.k === 'bid' ? (ph.bids[i] === null ? 'waiting' : 'locked') : null,
     };
   });
-  const phase: PhaseView = ph.k === 'bid' ? { k: 'bid' } : ph.k === 'pick' ? { k: 'pick', list: ph.list, slots: ph.slots, pick: ph.pick } : ph.k === 'turns' ? { k: 'turns' } : { ...ph };
+  const phase: PhaseView = ph.k === 'setup' ? { k: 'setup', step: ph.step, order: ph.order, at: ph.at, p: ph.order[ph.at], left: ph.left.slice(), need: setupNeed(s), open: openLand(s).length } : ph.k === 'bid' ? { k: 'bid' } : ph.k === 'pick' ? { k: 'pick', list: ph.list, slots: ph.slots, pick: ph.pick } : ph.k === 'turns' ? { k: 'turns' } : { ...ph };
   const mine = !!tu && tu.p === seat;
   const turn: TurnView | null = tu ? {
     p: tu.p, step: tu.step, place: tu.place, inc: { terr: tu.inc.terr, base: tu.inc.base, bonus: tu.inc.bonus, list: tu.inc.list, mods: tu.inc.mods, st: tu.inc.st },
@@ -83,6 +84,7 @@ export function viewFor(s: GameState, seat: number | null): GameView {
 function canActView(s: GameState, seat: number) {
   const ph = s.phase;
   if (s.players[seat].out) return false;
+  if (ph.k === 'setup') return ph.order[ph.at] === seat;
   if (ph.k === 'bid') return ph.bids[seat] === null;
   if (ph.k === 'pick') return ph.list[ph.pick]?.p === seat;
   if (ph.k !== 'turns' || !s.turn) return false;

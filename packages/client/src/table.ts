@@ -46,11 +46,18 @@ const ui = {
   /** Battles and cards waiting to be shown, one after another. */
   queue: [] as GameEvent[],
   playing: false,
+  /** Setup: MODs tapped but not yet sent, and Commander/station spots chosen. */
+  plan: [] as string[],
+  cmd: { land: null as string | null, diplomat: null as string | null, station: null as string | null },
+  planKey: '',
 };
 
 const V = () => TI?.view ?? null;
 const you = () => (TI?.you ?? null) as number | null;
 const me = () => you() ?? -1;
+type SetupView = Extract<GameView['phase'], { k: 'setup' }>;
+const setupPh = (): SetupView | null => { const v = V(); return v && v.phase.k === 'setup' ? v.phase : null; };
+const setupMine = () => { const ph = setupPh(); return !!ph && ph.p === you(); };
 const myTurn = () => { const v = V(); return !!v && v.phase.k === 'turns' && !!v.turn && v.turn.p === you() && !v.waitingOn && !v.you?.move; };
 const motionOk = () => !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 const wait = (ms: number) => new Promise(r => setTimeout(r, motionOk() ? ms : Math.min(ms, 250)));
@@ -206,7 +213,12 @@ function render() {
     // A new match (or a rematch): don't replay what happened before we arrived.
     ui.seenMatch = TI.matchId; ui.queue = []; ui.sel = null; ui.tgt = null;
     ui.seenN = v.events.length ? v.events[v.events.length - 1].n : 0;
+    // A war that is just starting: show the opening dice roll.
+    const roll = v.events.find(e => e.k === 'roll');
+    if (roll && v.phase.k === 'setup' && v.phase.step === 'claim' && !Object.values(v.t).some(x => x.o !== null && x.o !== NEUTRAL)) ui.seenN = roll.n - 1;
   }
+  const sp = v.phase.k === 'setup' ? `${v.phase.step}:${v.phase.at}` : '';
+  if (sp !== ui.planKey) { ui.planKey = sp; ui.plan = []; ui.cmd = { land: null, diplomat: null, station: null }; }
   queueEvents(v);
   if (ui.sel && v.t[ui.sel] && !myTurn() && v.turn?.p === you()) { /* keep */ }
   if (ui.tgt && (!myTurn() || v.turn?.step !== 'invade' && v.turn?.step !== 'fortify')) ui.tgt = null;
@@ -229,7 +241,12 @@ function renderTop(v: GameView) {
   const pill = $('#turnPill');
   const cur = v.turn ? v.players[v.turn.p] : null;
   let text = '', col = '#5fe1ff';
-  if (v.phase.k === 'bid') text = v.players[me()]?.bid === 'waiting' ? 'Place your secret bid' : 'Waiting for bids';
+  if (v.phase.k === 'setup') {
+    const ph = v.phase, who = v.players[ph.p];
+    const what = ph.step === 'claim' ? 'claim a territory' : ph.step === 'mods' ? `place ${ph.need} MOD${ph.need === 1 ? '' : 's'}` : 'set down Commanders';
+    text = ph.p === you() ? `Setup · ${what}` : `Setup · ${who?.name ?? ''} is placing`;
+    col = ph.p === you() ? '#5fe1ff' : who?.color ?? col;
+  } else if (v.phase.k === 'bid') text = v.players[me()]?.bid === 'waiting' ? 'Place your secret bid' : 'Waiting for bids';
   else if (v.phase.k === 'pick') { const who = v.phase.list[v.phase.pick]?.p; text = who === you() ? 'Choose your turn' : `${v.players[who!]?.name ?? ''} is choosing`; }
   else if (v.phase.k === 'over') text = 'The war is over';
   else if (v.waitingOn !== null) text = v.waitingOn === you() ? 'You are being invaded' : `${v.players[v.waitingOn].name} may react…`;
@@ -251,12 +268,12 @@ function renderSeats(v: GameView) {
   TI!.seats.forEach((s, i) => {
     const el = box.querySelector<HTMLElement>(`[data-seat="${i}"]`)!, p = v.players[i];
     if (!p) return;
-    const cur = v.turn?.p === i;
+    const cur = v.phase.k === 'setup' ? v.phase.p === i : v.turn?.p === i;
     el.style.setProperty('--c', p.color);
     el.classList.toggle('cur', cur); el.classList.toggle('out', p.out);
     const ord = v.order.indexOf(i);
     (el.querySelector('.camname') as HTMLElement).innerHTML = `<i></i><b>${esc(i === you() ? `${p.name} (you)` : p.name)}</b>`;
-    (el.querySelector('.ord') as HTMLElement).textContent = p.out ? 'OUT' : v.phase.k === 'bid' ? (p.bid === 'locked' ? 'BID ✓' : 'BIDDING') : ord >= 0 && v.phase.k === 'turns' ? `#${ord + 1}` : '–';
+    (el.querySelector('.ord') as HTMLElement).textContent = p.out ? 'OUT' : v.phase.k === 'setup' ? `${v.phase.left[i]} LEFT` : v.phase.k === 'bid' ? (p.bid === 'locked' ? 'BID ✓' : 'BIDDING') : ord >= 0 && v.phase.k === 'turns' ? `#${ord + 1}` : '–';
     (el.querySelector('.srow') as HTMLElement).innerHTML = `<span>${s.bot ? `${s.level ?? ''} bot` : s.autopilot ? 'autopilot' : s.connected ? '' : 'away'}</span><span class="nums"><b class="en">${icon(IC.bolt, 11, '#ffb547')}${p.energy}</b><span title="Territories">${icon(IC.flag, 11)}${p.terr}</span><span title="Cards in hand">▮ ${p.cards}</span></span>`;
     (el.querySelector('.cmds') as HTMLElement).innerHTML = CMDS.filter(c => has(v, i, c)).map(c => `<span title="${CMD_NAME[c]}">${icon(ICON[c], 13)}</span>`).join('');
   });
@@ -265,6 +282,14 @@ function renderSeats(v: GameView) {
 
 function legalSet(v: GameView): Set<string> {
   const out = new Set<string>();
+  const ph = setupPh();
+  if (ph) {
+    if (ph.p !== you()) return out;
+    Object.keys(v.t).forEach(i => {
+      if (ph.step === 'claim' ? T[i].type === 'land' && v.t[i].o === null && !v.t[i].dev : v.t[i].o === me()) out.add(i);
+    });
+    return out;
+  }
   if (!myTurn()) return out;
   const tu = v.turn!, p = tu.p;
   if (tu.step === 'deploy') Object.keys(v.t).forEach(i => { if (v.t[i].o === p) out.add(i); });
@@ -305,7 +330,8 @@ function renderPanel(v: GameView) {
   put('#selInfo', sel);
   const tu = v.turn;
   let h = '';
-  if (v.phase.k === 'over') h = `<h4>The war is over</h4><p class="small">${esc(v.phase.reason)}</p><button class="pri" data-a="results">See results</button>`;
+  if (v.phase.k === 'setup') h = setupPanel(v, v.phase);
+  else if (v.phase.k === 'over') h = `<h4>The war is over</h4><p class="small">${esc(v.phase.reason)}</p><button class="pri" data-a="results">See results</button>`;
   else if (v.phase.k !== 'turns' || !tu) h = `<h4>${v.phase.k === 'bid' ? `Year ${v.year}: bidding` : 'Choosing turn order'}</h4><p class="small">Every year starts with a secret energy bid. The highest bid picks a place in the turn order first. All bids are paid.</p>${handHtml(v, '-')}`;
   else if (!myTurn()) {
     const who = v.players[tu.p];
@@ -351,6 +377,41 @@ function renderPanel(v: GameView) {
   put('#act', h);
 }
 
+function setupPanel(v: GameView, ph: SetupView) {
+  const who = v.players[ph.p];
+  const order = `<div class="who">${ph.order.map(p => `<span style="--c:${v.players[p].color}" class="${p === ph.p ? 'ok' : ''}"><i></i>${esc(p === you() ? 'You' : v.players[p].name)} · ${ph.left[p]}</span>`).join('')}</div>`;
+  const step = ph.step === 'claim' ? 1 : ph.step === 'mods' ? 2 : 3;
+  const steps = `<div class="lbl">SETUP ${step} OF 3 · ${['CLAIM LAND', 'PLACE ARMIES', 'COMMANDERS & STATION'][step - 1]}</div>`;
+  if (ph.p !== you()) {
+    return `${steps}<h4>${esc(who?.name ?? '')} is ${ph.step === 'claim' ? 'claiming a territory' : ph.step === 'mods' ? 'placing MODs' : 'setting down Commanders'}</h4>
+      <p class="small">${ph.step === 'claim' ? `Everyone takes turns claiming one empty land territory. ${ph.open} left to claim.` : ph.step === 'mods' ? 'Everyone places 3 MODs at a time on their own territories until all starting armies are down.' : 'In turn order, each commander places a Land Commander, a Diplomat and a Space Station.'}</p>
+      <div class="lbl">MODS LEFT TO PLACE</div>${order}`;
+  }
+  if (ph.step === 'claim') {
+    return `${steps}<h4>Claim a territory</h4>
+      <div class="pair"><div class="big amber"><b>${ph.left[me()]}</b><span>MODs left</span></div><div class="big"><b>${ph.open}</b><span>lands open</span></div></div>
+      <p class="small">Tap an empty land territory (highlighted) to put 1 MOD on it. Water and the Moon can't be claimed at the start.</p>
+      <button class="pri" data-a="autoClaim">Pick one for me</button><div class="lbl">MODS LEFT TO PLACE</div>${order}`;
+  }
+  if (ph.step === 'mods') {
+    const done = ui.plan.length;
+    const list = Object.entries(ui.plan.reduce((m, t) => ({ ...m, [t]: (m[t] ?? 0) + 1 }), {} as Record<string, number>)).map(([t, n]) => `${esc(T[t].name)} +${n}`).join(', ');
+    return `${steps}<h4>Place ${ph.need} MOD${ph.need === 1 ? '' : 's'}</h4>
+      <div class="pair"><div class="big amber"><b>${ph.need - done}</b><span>to place now</span></div><div class="big"><b>${ph.left[me()]}</b><span>MODs left in all</span></div></div>
+      <p class="small">Tap your territories: one MOD per tap, the same territory more than once if you like.${list ? ` Placing: ${list}.` : ''}</p>
+      <div class="row2"><button data-a="planUndo" ${done ? '' : 'disabled'}>Undo</button><button data-a="planAll" ${ui.sel && v.t[ui.sel]?.o === me() ? '' : 'disabled'}>All ${ph.need} on selected</button></div>
+      <button class="pri" data-a="autoMods">Place them for me</button><div class="lbl">MODS LEFT TO PLACE</div>${order}`;
+  }
+  const c = ui.cmd, nm = (t: string | null) => (t ? esc(T[t].name) : '<em>tap a territory</em>');
+  const next = !c.land ? 'land' : !c.diplomat ? 'diplomat' : !c.station ? 'station' : null;
+  return `${steps}<h4>Commanders and station</h4>
+    <p class="small">Tap your territories to set down each piece in order. Tap a row to change it.</p>
+    <button class="pick${next === 'land' ? ' on' : ''}" data-cmdslot="land">${icon(ICON.land, 18)} <b>${CMD_NAME.land}</b> (Land Commander) · ${nm(c.land)}</button>
+    <button class="pick${next === 'diplomat' ? ' on' : ''}" data-cmdslot="diplomat">${icon(ICON.diplomat, 18)} <b>${CMD_NAME.diplomat}</b> (Diplomat) · ${nm(c.diplomat)}</button>
+    <button class="pick${next === 'station' ? ' on' : ''}" data-cmdslot="station">${icon(IC.globe, 18)} <b>Space Station</b> · ${nm(c.station)}</button>
+    <div class="row2"><button data-a="autoCmds">Choose for me</button><button class="amber" data-a="sendCmds" ${next ? 'disabled' : ''}>Deploy</button></div>`;
+}
+
 /* ------------------------------------------------------------------ overlays: bids, turn order, reactions, moving in */
 
 function renderOverlay(v: GameView) {
@@ -394,7 +455,7 @@ function queueEvents(v: GameView) {
   const fresh = v.events.filter(e => e.n > ui.seenN);
   if (!fresh.length) return;
   ui.seenN = fresh[fresh.length - 1].n;
-  ui.queue.push(...fresh.filter(e => e.k === 'battle' || e.k === 'card' || e.k === 'bids' || e.k === 'year'));
+  ui.queue.push(...fresh.filter(e => e.k === 'battle' || e.k === 'card' || e.k === 'bids' || e.k === 'year' || e.k === 'roll'));
   void playQueue();
 }
 
@@ -406,12 +467,31 @@ async function playQueue() {
     try {
       if (e.k === 'battle') await showBattle(e);
       else if (e.k === 'card') await showCast(e);
+      else if (e.k === 'roll') await showRoll(e);
       else if (e.k === 'year') banner(`YEAR ${e.year}`, 'Place your bids');
       else if (e.k === 'bids') banner('BIDS REVEALED', e.list.map(x => `${V()?.players[x.p]?.name ?? ''} ${x.b}`).join(' · '));
     } catch { /* never let an animation stop the game */ }
   }
   ui.playing = false;
   const v = V(); if (v) renderOverlay(v);
+}
+
+/** The opening roll: every commander rolls a d6, ties for highest roll again, the high roller places first. */
+async function showRoll(e: Extract<GameEvent, { k: 'roll' }>) {
+  const v = V(); if (!v) return;
+  const el = $('#cast');
+  const rounds = Math.max(...e.list.map(x => x.v.length));
+  const draw = (rolling: boolean, upto: number) => {
+    el.innerHTML = `<div class="rollbox${upto > 0 || !rolling ? ' still' : ''}"><div class="kick">WHO PLACES FIRST?</div><h3>Everyone rolls a d6</h3><div class="rolls">${e.list.map(x => {
+      const p = v.players[x.p], shown = x.v.slice(0, upto + 1);
+      return `<div class="rollrow${!rolling && x.p === e.first ? ' win' : ''}" style="--c:${p.color}"><i></i><span>${esc(x.p === you() ? 'You' : p.name)}</span><div class="dset">${shown.map((d, k) => `<div class="dd d6${rolling && k === upto ? ' roll' : ''}${!rolling && k < shown.length - 1 ? ' lose' : ''}">${rolling && k === upto ? '' : d}</div>`).join('')}</div></div>`;
+    }).join('')}</div>${rolling ? '' : `<p class="pickt">${esc(e.first === you() ? 'You roll highest and claim first' : `${v.players[e.first].name} rolls highest and claims first`)}${rounds > 1 ? ' (after a tie)' : ''}. Then clockwise.</p>`}</div>`;
+  };
+  el.classList.remove('go'); el.hidden = false;
+  for (let r = 0; r < rounds; r++) { draw(true, r); await wait(900); }
+  draw(false, rounds - 1);
+  await wait(2000);
+  el.hidden = true; el.innerHTML = '';
 }
 
 function banner(text: string, sub = '') {
@@ -614,6 +694,26 @@ const act = (a: object) => room?.send('act', a);
 function tapTerr(tid: string) {
   const v = V();
   if (!v) return;
+  const ph = setupPh();
+  if (ph) {
+    ui.sel = tid; ui.tgt = null;
+    if (ph.p === you()) {
+      const mine = v.t[tid].o === me();
+      if (ph.step === 'claim') {
+        if (T[tid].type !== 'land') toast('Only land territories can be claimed at the start');
+        else if (v.t[tid].dev) toast('That territory is devastated');
+        else if (v.t[tid].o !== null) toast('That territory is taken');
+        else act({ t: 'claim', tid });
+      } else if (ph.step === 'mods') {
+        if (!mine) toast('Place MODs on your own territories');
+        else { ui.plan.push(tid); board?.fx(tid, 'drop'); if (ui.plan.length >= ph.need) sendPlan(); }
+      } else if (mine) {
+        const slot = !ui.cmd.land ? 'land' : !ui.cmd.diplomat ? 'diplomat' : !ui.cmd.station ? 'station' : null;
+        if (slot) ui.cmd[slot] = tid;
+      } else toast('Use your own territories');
+    }
+    render(); return;
+  }
   if (!myTurn()) { ui.sel = tid; ui.tgt = null; render(); return; }
   const tu = v.turn!, mine = v.t[tid].o === me();
   if (tu.step === 'deploy') {
@@ -627,6 +727,23 @@ function tapTerr(tid: string) {
     else if (mine) { ui.sel = tid; ui.tgt = null; }
   } else { ui.sel = tid; ui.tgt = null; }
   render();
+}
+
+function sendPlan() {
+  const items = Object.entries(ui.plan.reduce((m, t) => ({ ...m, [t]: (m[t] ?? 0) + 1 }), {} as Record<string, number>)).map(([tid, n]) => ({ tid, n }));
+  ui.plan = [];
+  act({ t: 'setupMods', items });
+}
+/** Helper picks for the setup buttons (the same simple ideas a Soldier bot uses). */
+function autoClaim(v: GameView) {
+  const p = me(), open = Object.keys(v.t).filter(i => T[i].type === 'land' && v.t[i].o === null && !v.t[i].dev);
+  const sc = (i: string) => G[T[i].group].members.filter(m => v.t[m].o === p).length * 3 - G[T[i].group].members.filter(m => v.t[m].o !== null && v.t[m].o !== p).length * 1.5 + T[i].adj.filter(n => v.t[n].o === p).length * 1.5 + Math.random();
+  return open.sort((a, b) => sc(b) - sc(a))[0];
+}
+function frontline(v: GameView) {
+  const p = me();
+  const th = (i: string) => T[i].adj.reduce((k, n) => k + (v.t[n].o !== null && v.t[n].o !== p && v.t[n].o !== NEUTRAL ? units(v, n) + 2 : v.t[n].o === null && !v.t[n].dev ? 1 : 0), 0);
+  return Object.keys(v.t).filter(i => v.t[i].o === p).sort((a, b) => th(b) - units(v, b) * 0.5 - (th(a) - units(v, a) * 0.5));
 }
 
 function autoDeploy() {
@@ -646,6 +763,13 @@ function onAct(b: HTMLElement) {
   if (d.a === 'closeReport') { ui.report = false; $('#report').hidden = true; return; }
   if (d.a === 'dropAll') { if (ui.sel && v.t[ui.sel].o === me()) act({ t: 'place', tid: ui.sel, n: v.turn!.place }); else toast('Select one of your territories first'); return; }
   if (d.a === 'autoDeploy') return autoDeploy();
+  if (d.a === 'autoClaim') { const t = autoClaim(v); if (t) act({ t: 'claim', tid: t }); return; }
+  if (d.a === 'planUndo') { ui.plan.pop(); renderPanel(v); return; }
+  if (d.a === 'planAll') { const ph = setupPh(); if (ph && ui.sel) { ui.plan = Array(ph.need).fill(ui.sel); sendPlan(); } return; }
+  if (d.a === 'autoMods') { const ph = setupPh(), f = frontline(v); if (ph && f.length) { ui.plan = Array.from({ length: ph.need }, (_, k) => f[k % Math.min(2, f.length)]); sendPlan(); } return; }
+  if (d.a === 'autoCmds') { const f = frontline(v); const safe = f.slice().reverse(); ui.cmd = { land: f[0], diplomat: safe[0], station: safe.find(i => i !== safe[0]) ?? safe[0] }; renderPanel(v); return; }
+  if (d.a === 'sendCmds') { const c = ui.cmd; if (c.land && c.diplomat && c.station) act({ t: 'setupCmds', land: c.land, diplomat: c.diplomat, station: c.station }); return; }
+  if (d.cmdslot) { ui.cmd[d.cmdslot as 'land'] = null; renderPanel(v); return; }
   if (d.a === 'station') { if (ui.sel) act({ t: 'build', tid: ui.sel }); else toast('Select a land territory you hold'); return; }
   if (d.a === 'goInvade') { act({ t: 'step', to: 'invade' }); ui.tgt = null; return; }
   if (d.a === 'goFort') { act({ t: 'step', to: 'fortify' }); ui.tgt = null; return; }
