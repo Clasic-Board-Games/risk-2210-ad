@@ -3,7 +3,8 @@ import {
   BOT_LEVELS, CMDS, CMD_NAME, CMD_ROLE, G, LANDING, MODES, NEUTRAL, T, WHEN_LABEL, rulesSummary,
   type BotLevel, type CardView, type Cmd, type GameEvent, type GameView,
 } from '@orbitfall/rules';
-import { Board, ICON, TILT, icon, mech } from './board.js';
+import { Board, ICON, TILT, icon, unitSvg } from './board.js';
+import { dice, gameLook, onLooksChange, shade, wantLooks } from './cosmetics.js';
 import { forget, net, remember, type ChatLine, type TableInfo } from './net.js';
 import { $, $$, ask, closeModal, esc, initials, toast } from './ui.js';
 import { voice } from './voice.js';
@@ -64,6 +65,10 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, motionOk() ? ms : Ma
 function put(sel: string, html: string) { const el = $(sel); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const colorOf = (o: number | null) => { const v = V(); return o === null ? null : o === NEUTRAL ? '#8a94a6' : v?.players[o]?.color ?? '#8a94a6'; };
+// ---- Locker looks: each commander's Orbitfall units and dice.
+const seatId = (o: number | null) => (o === null || o === NEUTRAL ? null : TI?.seats[o] && !TI.seats[o].bot ? TI.seats[o].id : null);
+const unitOf = (o: number | null): [string, string] | null => { const g = gameLook(seatId(o)); return g && g.a.length >= 3 ? [String(g.a[2]), String(g.a[1])] : null; };
+const diceStyle = (o: number | null) => { const d = dice(seatId(o)); return d ? `background:linear-gradient(160deg, ${d.face}, ${shade(d.face, -0.3)});color:${d.pip};box-shadow:0 0 0 2px ${d.edge}, 0 0 12px ${d.edge}88` : ''; };
 const pname = (o: number | null) => { const v = V(); return o === null ? 'Unclaimed' : o === NEUTRAL ? 'Neutral' : o === you() ? 'You' : v?.players[o]?.name ?? '?'; };
 const units = (v: GameView, t: string) => v.t[t].m + v.t[t].c.length;
 const has = (v: GameView, p: number, c: Cmd) => Object.keys(v.t).some(i => v.t[i].o === p && v.t[i].c.includes(c));
@@ -321,7 +326,8 @@ function legalSet(v: GameView): Set<string> {
 }
 
 function renderBoard(v: GameView) {
-  board!.render(v, { sel: ui.sel, tgt: ui.tgt, legal: legalSet(v), colorOf, ownerName: pname });
+  wantLooks(TI?.seats.filter(s => s && !s.bot).map(s => s.id) ?? []);
+  board!.render(v, { sel: ui.sel, tgt: ui.tgt, legal: legalSet(v), colorOf, unitOf, ownerName: pname });
 }
 
 /* ------------------------------------------------------------------ action panel */
@@ -555,22 +561,23 @@ async function showBattle(e: Extract<GameEvent, { k: 'battle' }>) {
   const preD = { m: (dOwnedStill ? dNow.m : 0) + e.dLoss, c: dOwnedStill ? dNow.c.slice() : [], st: dNow.st };
   const el = $('#battle');
   const figs = (sn: { m: number; c: Cmd[] }, side: 'a' | 'd', col: string, loss: number, phase: string) => {
+    const ul = unitOf(side === 'a' ? e.p : e.q), fig = (st: string) => unitSvg(ul?.[0], col, st, ul?.[1]);
     const out: string[] = [], dir = side === 'a' ? -1 : 1, mods = Math.min(sn.m, 12);
     const dieM = Math.min(loss, mods), dieC = Math.max(0, loss - sn.m);
     sn.c.forEach((t, j) => {
       const x = 50 + dir * (9 + j * 7), dying = phase !== 'clash' && j >= sn.c.length - dieC;
       const anim = phase === 'clash' ? (t === 'land' && side === 'a' ? `ofCharge${side} 1.4s ease-in-out infinite` : `ofFire${side} .5s ease-in-out infinite alternate`) : dying ? 'ofDie 1s ease-in forwards' : 'none';
-      out.push(`<div class="fig cm" style="left:${x}%;top:80%;--s:${side === 'a' ? 1 : -1};animation:${anim}">${mech(col, 'width:100%;height:100%')}<span style="--c:${col}">${icon(ICON[t], 14, col, 2.4)}</span></div>`);
+      out.push(`<div class="fig cm" style="left:${x}%;top:80%;--s:${side === 'a' ? 1 : -1};animation:${anim}">${fig('width:100%;height:100%')}<span style="--c:${col}">${icon(ICON[t], 14, col, 2.4)}</span></div>`);
     });
     for (let i = 0; i < mods; i++) {
       const row = i % 3, colm = Math.floor(i / 3), x2 = 50 + dir * (12 + colm * 7.5 + row * 2.5), y2 = 46 + row * 10, sc = 0.8 + row * 0.15, dy = phase !== 'clash' && i >= mods - dieM;
       const an = phase === 'clash' ? `ofFire${side} .${4 + (i % 3)}s ease-in-out infinite alternate` : dy ? 'ofDie 1s ease-in forwards' : 'none';
-      out.push(`<div class="fig" style="left:${x2}%;top:${y2}%;--s:${side === 'a' ? 1 : -1};--k:${sc};z-index:${y2 | 0};animation:${an};filter:drop-shadow(0 0 6px ${col})">${mech(col, 'width:100%;height:100%')}</div>`);
+      out.push(`<div class="fig" style="left:${x2}%;top:${y2}%;--s:${side === 'a' ? 1 : -1};--k:${sc};z-index:${y2 | 0};animation:${an};filter:drop-shadow(0 0 6px ${col})">${fig('width:100%;height:100%')}</div>`);
     }
     return out.join('');
   };
   const dieHtml = (d: { v: number; d8: boolean; win?: boolean }, side: string, rolling: boolean) =>
-    `<div class="dd ${side}${d.d8 ? ' d8' : ''}${rolling ? ' roll' : ''}${!rolling && d.win === false ? ' lose' : ''}${!rolling && d.win ? ' win' : ''}">${rolling ? '' : d.v}</div>`;
+    `<div style="${d.d8 ? '' : diceStyle(side === 'a' ? e.p : e.q)}" class="dd ${side}${d.d8 ? ' d8' : ''}${rolling ? ' roll' : ''}${!rolling && d.win === false ? ' lose' : ''}${!rolling && d.win ? ' win' : ''}">${rolling ? '' : d.v}</div>`;
   const fx = (phase: string) => {
     if (phase !== 'clash') return '';
     let f = '';
@@ -873,3 +880,5 @@ export function initTable() {
   void initials; void app; void TILT;
   renderEmpty();
 }
+
+onLooksChange(() => { const v = V(); if (v && board) renderBoard(v); });
