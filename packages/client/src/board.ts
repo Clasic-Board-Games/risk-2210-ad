@@ -22,6 +22,12 @@ export const ICON: Record<Cmd, string> = {
 };
 
 export const mech = (col: string, style = '') => `<svg viewBox="0 0 40 46" aria-hidden="true" style="${style}"><path d="M12 29l-3 15h7l3-12zM28 29l3 15h-7l-3-12z" fill="#0d1526" stroke="${col}" stroke-width="1.6"/><path d="M3 13h7v13H4zM30 13h7l-1 13h-6z" fill="${col}" stroke="#05080f" stroke-width="1.2"/><path d="M10 12h20l3 15-6 5H13l-6-5z" fill="${col}" stroke="#05080f" stroke-width="1.4"/><path d="M14 2h12l2 9H12z" fill="#0d1526" stroke="${col}" stroke-width="1.6"/><rect x="15" y="5.5" width="10" height="2.6" rx="1.3" fill="#bff3ff"/><circle cx="20" cy="20" r="3.4" fill="#05080f"/><circle cx="20" cy="20" r="1.8" fill="#bff3ff"/></svg>`;
+/** A unit in its Locker look (Orbitfall units: Hover Tanks, Neon Fleet); the owner's colour stays on the body. */
+export const unitSvg = (kind: string | null | undefined, col: string, style = '', acc = '#bff3ff') => {
+  if (kind === 'tank') return `<svg viewBox="0 0 40 46" aria-hidden="true" style="${style}"><ellipse cx="20" cy="40" rx="16" ry="4" fill="${acc}" opacity=".45"/><path d="M4 30h32l-4 7H8z" fill="#0d1526" stroke="${col}" stroke-width="1.6"/><path d="M6 22h28l2 8H4z" fill="${col}" stroke="#05080f" stroke-width="1.4"/><path d="M13 14h14l3 8H10z" fill="${col}" stroke="#05080f" stroke-width="1.3"/><rect x="27" y="15.5" width="12" height="3" rx="1.5" fill="#0d1526" stroke="${col}" stroke-width="1"/><rect x="15" y="16.5" width="9" height="2.4" rx="1.2" fill="${acc}"/></svg>`;
+  if (kind === 'ship') return `<svg viewBox="0 0 40 46" aria-hidden="true" style="${style}"><path d="M20 3l7 16 9 14-9 4H13l-9-4 9-14z" fill="${col}" stroke="#05080f" stroke-width="1.4"/><path d="M20 9l3 10h-6z" fill="${acc}"/><path d="M13 37l2 6h10l2-6" fill="#0d1526" stroke="${col}" stroke-width="1.4"/><circle cx="20" cy="41" r="2" fill="${acc}"/><path d="M4 33l-2 8 7-4M36 33l2 8-7-4" fill="${col}" stroke="#05080f" stroke-width="1"/></svg>`;
+  return mech(col, style);
+};
 export const icon = (d: string, size = 16, col = 'currentColor', sw = 2) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
 export interface Look {
@@ -30,6 +36,8 @@ export interface Look {
   /** Territories to outline as legal choices. */
   legal: Set<string>;
   colorOf: (o: number | null) => string | null;
+  /** The owner's Orbitfall unit look from the launcher Locker: [kind, accent], or null for the normal mech. */
+  unitOf?: (o: number | null) => [string, string] | null;
   ownerName: (o: number | null) => string;
 }
 
@@ -159,7 +167,8 @@ export class Board {
     for (const [id, pc] of this.pieces) {
       const x = v.t[id], c = look.colorOf(x.o) ?? '#56627a', u = x.m + x.c.length;
       const sel = id === look.sel ? 's' : id === look.tgt ? 't' : '';
-      const key = [x.o, x.m, x.c.join(','), x.st, x.dev, sel, c].join('|');
+      const ul = look.unitOf?.(x.o) ?? null;
+      const key = [x.o, x.m, x.c.join(','), x.st, x.dev, sel, c, ul?.join('/')].join('|');
       if (key === pc.key) continue;
       pc.key = key;
       const label = `${T[id].name}${x.o !== null ? `, ${look.ownerName(x.o)}, ${u} units` : ', empty'}${x.dev ? ', devastated' : ''}${x.st ? ', space station' : ''}${x.c.length ? `, Commanders: ${x.c.map(k => CMD_NAME[k]).join(', ')}` : ''}`;
@@ -170,7 +179,7 @@ export class Board {
       if (x.o !== null && u > 0) {
         h += `<div class="stand" style="transform:rotateX(-${TILT}deg) scale(.72) translate(-50%,-100%)">`;
         if (x.c.length) h += `<div class="cmrow">${x.c.map(k => `<span style="--c:${c}" title="${CMD_NAME[k]}">${icon(ICON[k], 11, c, 2.4)}</span>`).join('')}</div>`;
-        h += mech(c, `width:${big ? 30 : 25}px;height:${Math.round((big ? 30 : 25) * 1.15)}px;filter:drop-shadow(0 0 6px ${c})`);
+        h += unitSvg(ul?.[0], c, `width:${big ? 30 : 25}px;height:${Math.round((big ? 30 : 25) * 1.15)}px;filter:drop-shadow(0 0 6px ${c})`, ul?.[1]);
         h += `<div class="badge" style="--c:${c}">${u}</div></div>`;
       }
       h += `<button class="hit" data-t="${id}" aria-label="${label}"></button>`;
