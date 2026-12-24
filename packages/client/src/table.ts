@@ -11,6 +11,7 @@ import { voice } from './voice.js';
 import { bridge } from './launcher-bridge.js';
 import { app } from './state.js';
 import { turnAlerts } from './launcher-turn.js';
+import { rankDelta, rankTag } from './rank-badge.js';
 
 let room: Room | null = null;
 let TI: TableInfo | null = null;
@@ -311,7 +312,7 @@ function renderSeats(v: GameView) {
     el.style.setProperty('--c', p.color);
     el.classList.toggle('cur', cur); el.classList.toggle('out', p.out);
     const ord = v.order.indexOf(i);
-    (el.querySelector('.camname') as HTMLElement).innerHTML = `<i></i><b>${esc(i === you() ? `${p.name} (you)` : p.name)}</b>`;
+    (el.querySelector('.camname') as HTMLElement).innerHTML = `<i></i>${rankTag(s.bot ? null : s.id)}<b>${esc(i === you() ? `${p.name} (you)` : p.name)}</b>`;
     (el.querySelector('.ord') as HTMLElement).textContent = p.out ? 'OUT' : v.phase.k === 'setup' ? `${v.phase.left[i]} LEFT` : v.phase.k === 'bid' ? (p.bid === 'locked' ? 'BID ✓' : 'BIDDING') : ord >= 0 && v.phase.k === 'turns' ? `#${ord + 1}` : '–';
     (el.querySelector('.srow') as HTMLElement).innerHTML = `<span>${s.bot ? `${s.level ?? ''} bot` : s.autopilot ? 'autopilot' : s.connected ? '' : 'away'}</span><span class="nums"><b class="en">${icon(IC.bolt, 11, '#ffb547')}${p.energy}</b><span title="Territories">${icon(IC.flag, 11)}${p.terr}</span><span title="Cards in hand">▮ ${p.cards}</span></span>`;
     (el.querySelector('.cmds') as HTMLElement).innerHTML = CMDS.filter(c => has(v, i, c)).map(c => `<span title="${CMD_NAME[c]}">${icon(ICON[c], 13)}</span>`).join('');
@@ -686,7 +687,7 @@ function renderWaiting() {
   const invited = bridge.invited(t.roomId, t.seats.map(s => s.id)).filter(i => i.status !== 'declined').length;
   const host = t.seats[t.you ?? -1]?.host;
   $('#wTitle').textContent = `${t.settings.name}: waiting for commanders`;
-  put('#wSeats', t.seats.map((s, i) => `<div class="seatrow"><span class="lb-who"><span class="dot ${s.connected ? '' : 'off'}"></span>${s.bot ? '' : bridge.avatarImg(s.id, s.name)}${esc(s.name)}${s.bot ? ` <span class="note">${s.level} bot</span>` : ''}${s.host ? ' <span class="tag">host</span>' : ''}</span>${host && s.bot ? `<button class="pm" data-rm="${i}">Remove</button>` : ''}</div>`).join('') +
+  put('#wSeats', t.seats.map((s, i) => `<div class="seatrow"><span class="lb-who"><span class="dot ${s.connected ? '' : 'off'}"></span>${s.bot ? '' : bridge.avatarImg(s.id, s.name) + rankTag(s.id)}${esc(s.name)}${s.bot ? ` <span class="note">${s.level} bot</span>` : ''}${s.host ? ' <span class="tag">host</span>' : ''}</span>${host && s.bot ? `<button class="pm" data-rm="${i}">Remove</button>` : ''}</div>`).join('') +
     bridge.invitedHtml(t.roomId, t.seats.map(s => s.id)) +
     Array.from({ length: Math.max(0, t.settings.players - t.seats.length - invited) }, () => '<div class="seatrow note">Open seat: a bot takes it if you start now</div>').join(''));
   $('#wRules').innerHTML = t.summary.slice(0, 5).map(x => `<li>${esc(x)}</li>`).join('');
@@ -694,7 +695,7 @@ function renderWaiting() {
   put('#wInvite', bridge.inviteButtonHtml('Invite family'));
   $('#wNote').textContent = host ? 'Family members can join from the lobby. Start now to fill empty seats with bots.' : 'Waiting for the host to start the war.';
   const lad = t.ladder === 'duel' ? 'Duel' : t.ladder === 'ffa' ? 'Free-for-all' : null;
-  $('#wRank').textContent = lad ? `Ranked on the ${lad} ladder. Ratings move only when two or more people play.` : `${MODES[t.settings.mode].label}: casual, ratings do not change.`;
+  $('#wRank').textContent = lad ? `Ranked on the ${lad} ladder. Ranks move only when two or more people play.` : `${MODES[t.settings.mode].label}: casual, ranks do not change.`;
 }
 
 /* ------------------------------------------------------------------ results */
@@ -714,16 +715,16 @@ function showResult(update = false) {
   resultShown = result.matchId;
   const order = [...v.final].sort((a, b) => a.place - b.place);
   const mine = order.find(f => f.seat === TI!.you);
-  const delta = (seat: number) => { const pid = result.seats.find((s: any) => s.seat === seat)?.playerId; const r = ratings?.ratings?.find((x: any) => x.playerId === pid); return r ? r.after - r.before : null; };
+  const delta = (seat: number) => { const pid = result.seats.find((s: any) => s.seat === seat)?.playerId; const r = ratings?.ratings?.find((x: any) => x.playerId === pid); return rankDelta(r); };
   const win = mine?.place === 1;
-  const note = result.ranked ? (!ratings ? 'Sending the result to your launcher…' : ratings.ratings?.length ? 'Ratings updated by your launcher.' : (result.seats.filter((x: any) => !x.bot).length < 2 ? 'Saved as a win or loss. Ratings only move when two or more people play.' : 'Saved by your launcher.')) : 'Casual war: wins and losses count, ratings do not change.';
+  const note = result.ranked ? (!ratings ? 'Sending the result to your launcher…' : ratings.ratings?.length ? 'Ranks updated by your launcher.' : (result.seats.filter((x: any) => !x.bot).length < 2 ? 'Saved as a win or loss. Ranks only move when two or more people play.' : 'Saved by your launcher.')) : 'Casual war: wins and losses count, ranks do not change.';
   const rows = order.map(f => {
     const p = v.players[f.seat], d = delta(f.seat);
-    return `<tr class="${f.seat === TI!.you ? 'me' : ''}"><td>${f.place === 1 ? '★ ' : ''}<span class="sw" style="background:${p.color}"></span>${esc(f.seat === TI!.you ? 'You' : p.name)}${p.bot ? ' <span class="note">bot</span>' : ''}${f.out ? ' <span class="note">eliminated</span>' : ''}</td><td class="num">${f.terr}</td><td class="num">+${f.bonus}</td><td class="num">+${f.legacy}</td><td class="num"><b>${f.total}</b></td>${result.ranked ? `<td class="num ${d === null ? '' : d >= 0 ? 'pos' : 'neg'}">${d === null ? '–' : (d >= 0 ? '+' : '') + d}</td>` : ''}</tr>`;
+    return `<tr class="${f.seat === TI!.you ? 'me' : ''}"><td>${f.place === 1 ? '★ ' : ''}<span class="sw" style="background:${p.color}"></span>${rankTag(seatId(f.seat))}${esc(f.seat === TI!.you ? 'You' : p.name)}${p.bot ? ' <span class="note">bot</span>' : ''}${f.out ? ' <span class="note">eliminated</span>' : ''}</td><td class="num">${f.terr}</td><td class="num">+${f.bonus}</td><td class="num">+${f.legacy}</td><td class="num"><b>${f.total}</b></td>${result.ranked ? `<td class="num ${d === null ? '' : d >= 0 ? 'pos' : 'neg'}">${d === null ? '–' : (d >= 0 ? '+' : '') + d}</td>` : ''}</tr>`;
   }).join('');
   const host = TI.seats[TI.you ?? -1]?.host;
   void ask(`<span class="restitle ${win ? 'win' : 'lose'}">${win ? 'VICTORY' : `${order[0] ? esc(v.players[order[0].seat].name) : ''} WINS`}</span>`, `<p>${esc((v.phase as any).reason ?? result.endReason)}</p>
-    <div class="scroll"><table class="res"><tr><th>Commander</th><th class="num">Territories</th><th class="num">Bonus</th><th class="num">Legacy</th><th class="num">Points</th>${result.ranked ? '<th class="num">Rating</th>' : ''}</tr>${rows}</table></div><p class="note">${note}</p>
+    <div class="scroll"><table class="res"><tr><th>Commander</th><th class="num">Territories</th><th class="num">Bonus</th><th class="num">Legacy</th><th class="num">Points</th>${result.ranked ? '<th class="num">Rank</th>' : ''}</tr>${rows}</table></div><p class="note">${note}</p>
     <div class="row">${host ? '<button class="pri" data-v="again">Rematch</button>' : ''}<button data-v="ranks">See rankings</button><button data-v="lobby">Back to lobby</button><button data-v="stay">Look at the board</button></div>`)
     .then(r => { if (r === 'again') room?.send('rematch'); else if (r === 'ranks') location.hash = 'ranks'; else if (r === 'lobby') void leave(); });
 }
