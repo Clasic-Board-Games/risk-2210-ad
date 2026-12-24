@@ -10,6 +10,7 @@ import { $, $$, ask, closeModal, esc, initials, toast } from './ui.js';
 import { voice } from './voice.js';
 import { bridge } from './launcher-bridge.js';
 import { app } from './state.js';
+import { turnAlerts } from './launcher-turn.js';
 
 let room: Room | null = null;
 let TI: TableInfo | null = null;
@@ -133,6 +134,7 @@ export async function enter(r: Room) {
 }
 
 export async function leave(goLobby = true) {
+  turnAlerts.report(null);
   const r = room;
   room = null; TI = null; forget(); bridge.setTable(null);
   await voice.leave();
@@ -154,6 +156,7 @@ function resetUi() {
 }
 
 function renderEmpty() {
+  turnAlerts.report(null);
   $('#empty').hidden = false; $('#waiting').hidden = true; $('#ovl').hidden = true; $('#game').classList.add('idle');
   document.body.classList.remove('talk');
 }
@@ -281,6 +284,15 @@ function renderTop(v: GameView) {
   pill.textContent = text;
   pill.style.setProperty('--c', col);
   pill.classList.toggle('go', !!v.you?.canAct);
+  // Turn alerts: setup placing, choosing turn order and the main turns each count as a turn.
+  {
+    const tp = v.phase;
+    const tt = tp.k === 'setup' ? { key: `s:${tp.p}`, p: tp.p }
+      : tp.k === 'pick' ? { key: `k:${v.year}:${tp.pick}`, p: tp.list[tp.pick]?.p }
+      : tp.k === 'turns' && v.turn ? { key: `t:${v.year}:${v.ti}`, p: v.turn.p } : null;
+    const twho = tt && tt.p != null ? v.players[tt.p] : null;
+    turnAlerts.report(TI?.status === 'playing' && tt && twho ? { key: tt.key, isMe: tt.p === you(), name: twho.name } : null);
+  }
 }
 const stepLabel = (s: string) => ({ deploy: 'deploy', buy: 'hire & buy', cards: 'cards', invade: 'invade', fortify: 'fortify' } as Record<string, string>)[s] ?? s;
 
